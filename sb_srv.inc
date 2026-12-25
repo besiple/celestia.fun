@@ -8,13 +8,16 @@
 // compiles cleanly с -DNDEBUG / C++17 / arm64.
 
 #ifndef SB_VERSION
-#define SB_VERSION "v0.7.1"
+#define SB_VERSION "v0.7.2"
 #endif
 
 // sb_esp_reset() определена в sb_esp.inc (инклудится ПОСЛЕ этого файла); форвард-
 // декларация нужна для /espdbg (перевзвод one-shot ESP debug-дампа). Сигнатура должна
 // совпадать с определением в sb_esp.inc: static void sb_esp_reset(void).
 static void sb_esp_reset(void);
+
+// sb_nick_http_get() определена в sb_nick.inc (инклудится ПОСЛЕ этого файла).
+static std::string sb_nick_http_get(const std::map<std::string, std::string> &q);
 
 // ---------------------------------------------------------------------------
 // Live-state сервера
@@ -294,7 +297,7 @@ static void sb_srv_handle(int fd) {
 
     bool authed = false;
     auto ai = hdr.find("authorization");
-    if (ai != hdr.end() && ai->second == "Basic c2I6c3VwZXJiaWE=") authed = true;
+    if (ai != hdr.end() && ai->second == "Basic c2I6Y2VsZXN0aWE=") authed = true; // sb:celestia
     if (sb_qget(q, "key") == "celestia") authed = true;
     if (!authed) {
         sb_http_text(fd, 401, "auth required: sb:celestia\n", "WWW-Authenticate: Basic realm=\"celestia\"\r\n");
@@ -321,8 +324,10 @@ static void sb_srv_handle(int fd) {
         o << "drone " << (g_drone.load() ? "on" : "off") << " fov " << g_drone_fov.load() << "\n";
         o << "images " << _dyld_image_count() << "\n";
         o << "conn " << g_srv_conns.load() << "\n";
-        o << "api: /log?n=&clear=1 /ls?p= /get?p= /put?p= /del?p=&rec=1 /espdbg\n";
+        o << "api: /log?n=&clear=1 /ls?p= /get?p= /put?p= /del?p=&rec=1 /espdbg /nick\n";
         sb_http_text(fd, code, o.str());
+    } else if (path == "/nick") {
+        sb_http_text(fd, code, sb_nick_http_get(q));
     } else if (path == "/log") {
         std::string lp = sb_runtime_log_path();
         bool ok = false;

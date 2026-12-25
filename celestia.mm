@@ -407,6 +407,7 @@ static std::string sb_runtime_log_path(void) {
 
 #include "sb_srv.inc"
 #include "sb_esp.inc"
+#include "sb_nick.inc"
 
 // ---------------------------------------------------------------------------
 // Main-thread тик: Drone View (Unity Camera.fieldOfView)
@@ -450,6 +451,7 @@ static void sb_main_tick(void) {
         sb_refresh_view_bounds();
         sb_find_uf_base();
         if (!g_uf_base) return;
+        sb_nick_tick();
         if (g_esp.load()) sb_esp_tick();
         bool on = g_drone.load();
         if (!on && !g_saved_fov_valid) return;
@@ -942,16 +944,246 @@ static void sb_page_debug(void) {
 }
 
 // ---------------------------------------------------------------------------
+// Identity: custom nickname, color, hide own name
+// ---------------------------------------------------------------------------
+static bool g_nick_kb_upper = false;
+
+static void sb_nick_key_append(const char *s) {
+    std::lock_guard<std::mutex> lk(g_nick_mu);
+    if (g_nick_text.size() + strlen(s) > SB_NICK_MAX_LEN) return;
+    g_nick_text += s;
+    g_nick_dirty.store(true);
+}
+
+static void sb_nick_key_backspace(void) {
+    std::lock_guard<std::mutex> lk(g_nick_mu);
+    if (!g_nick_text.empty()) g_nick_text.pop_back();
+    g_nick_dirty.store(true);
+}
+
+static bool sb_nick_kbtn(const char *label, float w, float h = 21.0f) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 5.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 3.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.075f, 0.106f, 0.161f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.12f, 0.28f, 0.48f, 0.96f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.169f, 0.639f, 1.0f, 0.95f));
+    ImGui::PushStyleColor(ImGuiCol_Text, SB_TEXT);
+    bool r = ImGui::Button(label, ImVec2(w, h));
+    ImGui::PopStyleColor(4);
+    ImGui::PopStyleVar(2);
+    return r;
+}
+
+static void sb_page_identity(void) {
+    static SbSwState an_on, an_hide, an_col, an_rb;
+    sb_group_begin("NICKNAME", "##grp_nick", 0.0f, 0.0f);
+
+    bool on = g_nick_on.load();
+    if (sb_toggle2("Custom Nickname", "tg_nick_on", &on, &an_on)) {
+        g_nick_on.store(on);
+        g_nick_dirty.store(true);
+        sb_nick_persist();
+        sb_logf("nick: %s", on ? "on" : "off");
+    }
+    if (!on) {
+        ImGui::TextColored(SB_DIM, "Set your own nickname and color. Client-side only.");
+        sb_group_end();
+        return;
+    }
+
+    bool hide = g_nick_hide.load();
+    if (sb_toggle2("Hide My Name", "tg_nick_hide", &hide, &an_hide)) {
+        g_nick_hide.store(hide);
+        g_nick_dirty.store(true);
+        sb_nick_persist();
+        sb_logf("nick: hide %s", hide ? "on" : "off");
+    }
+
+    if (hide) {
+        ImGui::TextColored(SB_DIM, "Your name is replaced with an invisible string.");
+        sb_group_end();
+        return;
+    }
+
+    std::string nm;
+    { std::lock_guard<std::mutex> lk(g_nick_mu); nm = g_nick_text; }
+    bool color_on = g_nick_color_on.load();
+    bool rainbow = g_nick_rainbow.load();
+    uint32_t rgb = g_nick_rgb.load() & 0xFFFFFFu;
+
+    // Preview / input box
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float bw = ImGui::GetContentRegionAvail().x;
+    const float bh = 26.0f;
+    dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), IM_COL32(12, 18, 28, 245), 6.0f);
+    dl->AddRect(p, ImVec2(p.x + bw, p.y + bh), IM_COL32(43, 163, 255, 110), 6.0f, 0, 1.0f);
+    ImGui::Dummy(ImVec2(bw, bh));
+    ImVec2 tp(p.x + 9.0f, p.y + (bh - ImGui::GetFontSize()) * 0.5f);
+    if (nm.empty()) {
+        dl->AddText(tp, ImGui::GetColorU32(SB_FAINT), "type a nickname below...");
+    } else if (!color_on) {
+        dl->AddText(tp, ImGui::GetColorU32(SB_TEXT), nm.c_str());
+    } else if (rainbow) {
+        float hue = 0.0f;
+        for (size_t i = 0; i < nm.size(); i++) {
+            uint32_t c = 0; sb_nick_hsv(&c, hue);
+            char ch[2] = { nm[i], 0 };
+            dl->AddText(tp, IM_COL32((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 255), ch);
+            float cw = ImGui::CalcTextSize(ch).x;
+            tp.x += cw;
+            hue += 27.0f; if (hue >= 360.0f) hue -= 360.0f;
+        }
+    } else {
+        dl->AddText(tp, IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255), nm.c_str());
+    }
+    // blinking caret
+    if (nm.size() < SB_NICK_MAX_LEN && fmodf((float)ImGui::GetTime(), 1.0f) < 0.55f) {
+        ImVec2 csz = ImGui::CalcTextSize(nm.c_str());
+        dl->AddRectFilled(ImVec2(tp.x + csz.x + 1.0f, p.y + 6.0f), ImVec2(tp.x + csz.x + 2.4f, p.y + bh - 6.0f),
+                          ImGui::GetColorU32(SB_CYAN2));
+    }
+
+    // On-screen keyboard (10 columns)
+    float avail = bw;
+    float gap = 3.0f;
+    float kw = floorf((avail - gap * 9.0f) / 10.0f);
+    if (kw < 20.0f) kw = 20.0f;
+    int len = (int)nm.size();
+
+    auto key = [&](const char *lbl, const char *ins, float wmul = 1.0f) {
+        bool r = sb_nick_kbtn(lbl, kw * wmul + gap * (wmul - 1.0f));
+        if (r && ins) {
+            sb_nick_key_append(ins);
+            if (ins[0] && isalpha((unsigned char)ins[0])) g_nick_kb_upper = false;
+        }
+        return r;
+    };
+    auto letter_row = [&](const char *letters) {
+        for (int i = 0; letters[i]; i++) {
+            if (i) ImGui::SameLine(0, gap);
+            char c = letters[i];
+            if (g_nick_kb_upper) c = (char)toupper((unsigned char)c);
+            char s[2] = { c, 0 };
+            key(s, s);
+        }
+    };
+
+    letter_row("qwertyuiop");
+    ImGui::NewLine();
+    letter_row("asdfghjkl");
+    ImGui::SameLine(0, gap);
+    if (sb_nick_kbtn("<", kw)) sb_nick_key_backspace();
+    ImGui::NewLine();
+    if (sb_nick_kbtn("AB", kw)) g_nick_kb_upper = !g_nick_kb_upper;
+    ImGui::SameLine(0, gap);
+    for (int i = 0; i < 7; i++) {
+        if (i) ImGui::SameLine(0, gap);
+        char c = "zxcvbnm"[i];
+        if (g_nick_kb_upper) c = (char)toupper((unsigned char)c);
+        char s[2] = { c, 0 };
+        key(s, s);
+    }
+    ImGui::SameLine(0, gap);
+    if (sb_nick_kbtn("space", kw * 2.0f + gap)) sb_nick_key_append(" ");
+    ImGui::NewLine();
+    for (int i = 0; i <= 9; i++) {
+        if (i) ImGui::SameLine(0, gap);
+        char d[2] = { (char)('0' + i), 0 };
+        key(d, d);
+    }
+    ImGui::NewLine();
+    const char *sym[4] = { "_", "-", ".", "@" };
+    for (int i = 0; i < 4; i++) {
+        if (i) ImGui::SameLine(0, gap);
+        key(sym[i], sym[i]);
+    }
+    ImGui::SameLine(0, gap);
+    if (sb_nick_kbtn("CLEAR", kw * 3.0f + gap * 2.0f)) {
+        std::lock_guard<std::mutex> lk(g_nick_mu);
+        g_nick_text.clear();
+        g_nick_dirty.store(true);
+    }
+    (void)len;
+
+    ImGui::Dummy(ImVec2(0, 1));
+
+    // Color row
+    bool c_on = g_nick_color_on.load();
+    if (sb_toggle2("Color", "tg_nick_col", &c_on, &an_col)) {
+        g_nick_color_on.store(c_on);
+        g_nick_dirty.store(true);
+        sb_nick_persist();
+    }
+    if (c_on) {
+        bool rb = g_nick_rainbow.load();
+        if (sb_toggle2("Rainbow", "tg_nick_rb", &rb, &an_rb)) {
+            g_nick_rainbow.store(rb);
+            g_nick_dirty.store(true);
+            sb_nick_persist();
+        }
+        if (!rb) {
+            static const uint32_t kPal[] = {
+                0xFF6B9E, 0x7A4DFF, 0x2BA3FF, 0x4CE6AD,
+                0xFFD166, 0xFF8A5C, 0xF0F4FA, 0xFF4D4D
+            };
+            ImDrawList *dl2 = ImGui::GetWindowDrawList();
+            uint32_t cur = g_nick_rgb.load();
+            for (int i = 0; i < 8; i++) {
+                ImVec2 sp = ImGui::GetCursorScreenPos();
+                const float sz = 18.0f;
+                ImGui::PushID(100 + i);
+                ImGui::InvisibleButton("##pal", ImVec2(sz + 6.0f, sz));
+                ImGui::PopID();
+                bool sel = (cur & 0xFFFFFFu) == (kPal[i] & 0xFFFFFFu);
+                uint32_t c = kPal[i];
+                dl2->AddRectFilled(ImVec2(sp.x + 1, sp.y + 1), ImVec2(sp.x + 1 + sz, sp.y + 1 + sz),
+                                   IM_COL32((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 255), 5.0f);
+                if (sel)
+                    dl2->AddRect(ImVec2(sp.x, sp.y), ImVec2(sp.x + sz + 2, sp.y + sz + 2),
+                                 ImGui::GetColorU32(SB_TEXT), 6.0f, 0, 1.6f);
+                if (ImGui::IsItemClicked()) {
+                    g_nick_rgb.store(c & 0xFFFFFFu);
+                    g_nick_dirty.store(true);
+                    sb_nick_persist();
+                }
+                if (i < 7) ImGui::SameLine(0, 4.0f);
+            }
+            ImGui::NewLine();
+            static ImVec4 pick;
+            pick = ImVec4(((cur >> 16) & 0xFF) / 255.0f, ((cur >> 8) & 0xFF) / 255.0f, (cur & 0xFF) / 255.0f, 1.0f);
+            sb_color("Custom color", "##nick_pick", &pick);
+            uint32_t nv = ((uint32_t)(pick.x * 255.0f + 0.5f) << 16) |
+                          ((uint32_t)(pick.y * 255.0f + 0.5f) << 8) |
+                          (uint32_t)(pick.z * 255.0f + 0.5f);
+            if (nv != cur) {
+                g_nick_rgb.store(nv);
+                g_nick_dirty.store(true);
+            }
+        }
+    }
+
+    int st = g_nick_status.load();
+    if (g_font_text) ImGui::PushFont(g_font_text, 10.5f);
+    const char *stxt = st == 0 ? "off" : st == 1 ? "waiting for game data..." : st == 2 ? "applied (client-side)" : "apply failed";
+    ImGui::TextColored(st == 2 ? SB_MINT : SB_FAINT, "%s", stxt);
+    if (g_font_text) ImGui::PopFont();
+
+    sb_group_end();
+}
+
+// ---------------------------------------------------------------------------
 // Меню celestia.fun: боковая панель (по алфавиту) + контент + анимации
 // ---------------------------------------------------------------------------
 
-enum SbTab { TAB_VISUAL = 0, TAB_DEBUG, TAB_SKINS, TAB_FILES, TAB_COUNT };
+enum SbTab { TAB_VISUAL = 0, TAB_IDENTITY, TAB_DEBUG, TAB_SKINS, TAB_FILES, TAB_COUNT };
 struct SbTabDef { const char *name; int id; };
 static const SbTabDef kTabs[TAB_COUNT] = {
-    { "Visual", TAB_VISUAL },
-    { "Debug",  TAB_DEBUG },
-    { "Skins",  TAB_SKINS },
-    { "Files",  TAB_FILES },
+    { "Visual",   TAB_VISUAL },
+    { "Identity", TAB_IDENTITY },
+    { "Debug",    TAB_DEBUG },
+    { "Skins",    TAB_SKINS },
+    { "Files",    TAB_FILES },
 };
 static int g_active_tab = 0;
 static float g_open_t = 0.0f;
@@ -1099,7 +1331,7 @@ static void sb_draw_ui(void) {
 
     if (!g_win_pos_init) {
         float W = std::min(480.0f, io.DisplaySize.x - 16.0f);
-        float H = std::min(278.0f, io.DisplaySize.y - 14.0f);
+        float H = std::min(342.0f, io.DisplaySize.y - 14.0f);
         if (W < 340.0f) W = io.DisplaySize.x;
         if (H < 210.0f) H = io.DisplaySize.y;
         g_win_w_saved = W;
@@ -1273,10 +1505,11 @@ static void sb_draw_ui(void) {
     ImGui::Indent(ind);
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, open_e * (0.25f + 0.75f * tab_e));
     switch (kTabs[g_active_tab].id) {
-        case TAB_VISUAL: sb_page_visual(); break;
-        case TAB_DEBUG:  sb_page_debug();  break;
-        case TAB_SKINS:  sb_page_skins();  break;
-        case TAB_FILES:  sb_page_files();  break;
+        case TAB_VISUAL:   sb_page_visual();   break;
+        case TAB_IDENTITY: sb_page_identity(); break;
+        case TAB_DEBUG:    sb_page_debug();    break;
+        case TAB_SKINS:    sb_page_skins();    break;
+        case TAB_FILES:    sb_page_files();    break;
     }
     ImGui::PopStyleVar();
     ImGui::Unindent(ind);
@@ -1514,6 +1747,7 @@ static void celestia_init(void) {
         g_init_time = CFAbsoluteTimeGetCurrent();
         g_home = [NSHomeDirectory() UTF8String];
         sb_find_ip();
+        sb_nick_load();
         sb_logf("=== celestia.fun dylib LOADED %s pid=%d uid=%d ===", SB_VERSION, getpid(), getuid());
         g_scale.store((float)[UIScreen mainScreen].scale);
         sb_find_uf_base();
