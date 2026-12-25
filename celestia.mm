@@ -408,6 +408,7 @@ static std::string sb_runtime_log_path(void) {
 #include "sb_srv.inc"
 #include "sb_esp.inc"
 #include "sb_nick.inc"
+#include "sb_anti.inc"
 
 // ---------------------------------------------------------------------------
 // Main-thread тик: Drone View (Unity Camera.fieldOfView)
@@ -449,6 +450,7 @@ static void sb_main_tick(void) {
         // рендер-масштабе игры (1645x760 вместо 2532x1170) ImGui растягивался и меню
         // открывалось "большим", а после тача (view=844x390) становилось нормальным.
         sb_refresh_view_bounds();
+        sb_anti_install();
         sb_find_uf_base();
         if (!g_uf_base) return;
         sb_nick_tick();
@@ -1682,6 +1684,7 @@ static void celestia_init(void) {
         sb_find_ip();
         sb_nick_load();
         sb_logf("=== celestia.fun dylib LOADED %s pid=%d uid=%d ===", SB_VERSION, getpid(), getuid());
+        sb_anti_install();
         g_scale.store((float)[UIScreen mainScreen].scale);
         sb_find_uf_base();
         sb_logf("UnityFramework base: %p", g_uf_base);

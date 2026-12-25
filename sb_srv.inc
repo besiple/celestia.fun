@@ -8,7 +8,7 @@
 // compiles cleanly с -DNDEBUG / C++17 / arm64.
 
 #ifndef SB_VERSION
-#define SB_VERSION "v0.7.5"
+#define SB_VERSION "v0.7.6"
 #endif
 
 // sb_esp_reset() определена в sb_esp.inc (инклудится ПОСЛЕ этого файла); форвард-
