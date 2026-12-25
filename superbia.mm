@@ -136,6 +136,12 @@ static std::atomic<bool> g_ui_closing(false);
 static std::atomic<int> g_intro_state(0); // 0=pending, 1=playing, 2=done
 static float g_intro_t = 0.0f;
 static double g_init_time = 0.0;
+// Задержка интро после инициализации dylib. Раньше было жёстких 3.5с — интро
+// играло ещё во время splash/загрузки, до лобби. Поднято до попадания в лобби;
+// точное значение подстраивается по логу "intro: firing at Xs".
+#ifndef SB_INTRO_DELAY_S
+#define SB_INTRO_DELAY_S 7.0f
+#endif
 static std::atomic<bool> g_imgui_ok(false);
 static std::atomic<float> g_scale(0.0f);
 static std::mutex g_render_mu;
@@ -1285,9 +1291,10 @@ static void sb_maybe_render(id cb, id drawable) {
     id<MTLCommandBuffer> cmd = (id<MTLCommandBuffer>)cb;
     if (cmd.status != MTLCommandBufferStatusNotEnqueued) return;
 
-    if (g_intro_state.load() == 0 && g_init_time > 0.0 && (CFAbsoluteTimeGetCurrent() - g_init_time) >= 3.5) {
+    if (g_intro_state.load() == 0 && g_init_time > 0.0 && (CFAbsoluteTimeGetCurrent() - g_init_time) >= SB_INTRO_DELAY_S) {
         int exp0 = 0;
-        g_intro_state.compare_exchange_strong(exp0, 1);
+        if (g_intro_state.compare_exchange_strong(exp0, 1))
+            sb_logf("intro: firing at %.1fs after init (delay=%.1fs)", CFAbsoluteTimeGetCurrent() - g_init_time, (double)SB_INTRO_DELAY_S);
     }
     bool show = g_show.load();
     bool closing = g_ui_closing.load();
