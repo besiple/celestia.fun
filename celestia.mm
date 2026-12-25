@@ -975,7 +975,7 @@ static bool sb_nick_kbtn(const char *label, float w, float h = 21.0f) {
 }
 
 static void sb_page_identity(void) {
-    static SbSwState an_on, an_hide, an_col, an_rb;
+    static SbSwState an_on, an_hide;
     sb_group_begin("NICKNAME", "##grp_nick", 0.0f, 0.0f);
 
     bool on = g_nick_on.load();
@@ -1007,9 +1007,6 @@ static void sb_page_identity(void) {
 
     std::string nm;
     { std::lock_guard<std::mutex> lk(g_nick_mu); nm = g_nick_text; }
-    bool color_on = g_nick_color_on.load();
-    bool rainbow = g_nick_rainbow.load();
-    uint32_t rgb = g_nick_rgb.load() & 0xFFFFFFu;
 
     // Preview / input box
     ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -1022,20 +1019,8 @@ static void sb_page_identity(void) {
     ImVec2 tp(p.x + 9.0f, p.y + (bh - ImGui::GetFontSize()) * 0.5f);
     if (nm.empty()) {
         dl->AddText(tp, ImGui::GetColorU32(SB_FAINT), "type a nickname below...");
-    } else if (!color_on) {
-        dl->AddText(tp, ImGui::GetColorU32(SB_TEXT), nm.c_str());
-    } else if (rainbow) {
-        float hue = 0.0f;
-        for (size_t i = 0; i < nm.size(); i++) {
-            uint32_t c = 0; sb_nick_hsv(&c, hue);
-            char ch[2] = { nm[i], 0 };
-            dl->AddText(tp, IM_COL32((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 255), ch);
-            float cw = ImGui::CalcTextSize(ch).x;
-            tp.x += cw;
-            hue += 27.0f; if (hue >= 360.0f) hue -= 360.0f;
-        }
     } else {
-        dl->AddText(tp, IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255), nm.c_str());
+        dl->AddText(tp, ImGui::GetColorU32(SB_TEXT), nm.c_str());
     }
     // blinking caret
     if (nm.size() < SB_NICK_MAX_LEN && fmodf((float)ImGui::GetTime(), 1.0f) < 0.55f) {
@@ -1107,61 +1092,9 @@ static void sb_page_identity(void) {
     (void)len;
 
     ImGui::Dummy(ImVec2(0, 1));
-
-    // Color row
-    bool c_on = g_nick_color_on.load();
-    if (sb_toggle2("Color", "tg_nick_col", &c_on, &an_col)) {
-        g_nick_color_on.store(c_on);
-        g_nick_dirty.store(true);
-        sb_nick_persist();
-    }
-    if (c_on) {
-        bool rb = g_nick_rainbow.load();
-        if (sb_toggle2("Rainbow", "tg_nick_rb", &rb, &an_rb)) {
-            g_nick_rainbow.store(rb);
-            g_nick_dirty.store(true);
-            sb_nick_persist();
-        }
-        if (!rb) {
-            static const uint32_t kPal[] = {
-                0xFF6B9E, 0x7A4DFF, 0x2BA3FF, 0x4CE6AD,
-                0xFFD166, 0xFF8A5C, 0xF0F4FA, 0xFF4D4D
-            };
-            ImDrawList *dl2 = ImGui::GetWindowDrawList();
-            uint32_t cur = g_nick_rgb.load();
-            for (int i = 0; i < 8; i++) {
-                ImVec2 sp = ImGui::GetCursorScreenPos();
-                const float sz = 18.0f;
-                ImGui::PushID(100 + i);
-                ImGui::InvisibleButton("##pal", ImVec2(sz + 6.0f, sz));
-                ImGui::PopID();
-                bool sel = (cur & 0xFFFFFFu) == (kPal[i] & 0xFFFFFFu);
-                uint32_t c = kPal[i];
-                dl2->AddRectFilled(ImVec2(sp.x + 1, sp.y + 1), ImVec2(sp.x + 1 + sz, sp.y + 1 + sz),
-                                   IM_COL32((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF, 255), 5.0f);
-                if (sel)
-                    dl2->AddRect(ImVec2(sp.x, sp.y), ImVec2(sp.x + sz + 2, sp.y + sz + 2),
-                                 ImGui::GetColorU32(SB_TEXT), 6.0f, 0, 1.6f);
-                if (ImGui::IsItemClicked()) {
-                    g_nick_rgb.store(c & 0xFFFFFFu);
-                    g_nick_dirty.store(true);
-                    sb_nick_persist();
-                }
-                if (i < 7) ImGui::SameLine(0, 4.0f);
-            }
-            ImGui::NewLine();
-            static ImVec4 pick;
-            pick = ImVec4(((cur >> 16) & 0xFF) / 255.0f, ((cur >> 8) & 0xFF) / 255.0f, (cur & 0xFF) / 255.0f, 1.0f);
-            sb_color("Custom color", "##nick_pick", &pick);
-            uint32_t nv = ((uint32_t)(pick.x * 255.0f + 0.5f) << 16) |
-                          ((uint32_t)(pick.y * 255.0f + 0.5f) << 8) |
-                          (uint32_t)(pick.z * 255.0f + 0.5f);
-            if (nv != cur) {
-                g_nick_rgb.store(nv);
-                g_nick_dirty.store(true);
-            }
-        }
-    }
+    if (g_font_text) ImGui::PushFont(g_font_text, 10.0f);
+    ImGui::TextColored(SB_FAINT, "Plain text: colored tags render literally in MLBB.");
+    if (g_font_text) ImGui::PopFont();
 
     int st = g_nick_status.load();
     if (g_font_text) ImGui::PushFont(g_font_text, 10.5f);

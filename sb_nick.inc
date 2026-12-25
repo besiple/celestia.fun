@@ -88,37 +88,10 @@ static void sb_nick_hsv(uint32_t *rgb_out, float h) {
 
 static std::string sb_nick_build_locked(void) {
     if (g_nick_hide.load()) return "\xe2\x80\x8b"; // zero-width space = невидимо
-    const std::string &name = g_nick_text;
-    if (name.empty()) return "\xe2\x80\x8b";
-    if (!g_nick_color_on.load()) return name;
-    char open[24];
-    if (g_nick_rainbow.load()) {
-        std::string out;
-        float hue = 0.0f;
-        size_t i = 0;
-        int ncp = 0;
-        while (i < name.size()) {
-            size_t j = i + 1;
-            unsigned char c = (unsigned char)name[i];
-            if (c >= 0xF0) j = i + 4;
-            else if (c >= 0xE0) j = i + 3;
-            else if (c >= 0xC0) j = i + 2;
-            if (j > name.size()) j = name.size();
-            uint32_t rgb = 0;
-            sb_nick_hsv(&rgb, hue);
-            snprintf(open, sizeof(open), "<color=#%06X>", rgb);
-            out += open;
-            out.append(name, i, j - i);
-            out += "</color>";
-            hue += 27.0f;
-            if (hue >= 360.0f) hue -= 360.0f;
-            ncp++;
-            i = j;
-        }
-        return out;
-    }
-    snprintf(open, sizeof(open), "<color=#%06X>", g_nick_rgb.load() & 0xFFFFFFu);
-    return std::string(open) + name + "</color>";
+    if (g_nick_text.empty()) return "\xe2\x80\x8b";
+    // ВАЖНО: rich-text <color=#...> в лейблах ника НЕ парсится (MLBB рендерит теги
+    // буквально и TMP auto-size сжимает текст в мелкий). Поэтому только чистый ник.
+    return g_nick_text;
 }
 
 static std::string sb_il2str_utf8(void *s) {
