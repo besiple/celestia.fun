@@ -1,6 +1,6 @@
 # celestia.fun — идеи фич для v0.6 (ideas_v06.md)
 
-Дата: 2026-12-24. Основано на коде v0.5.8 (`superbia.mm`, `sb_esp.inc`, `sb_srv.inc`)
+Дата: 2026-12-24. Основано на коде v0.5.8 (`celestia.mm`, `sb_esp.inc`, `sb_srv.inc`)
 и карте методов `~/mlbb-re/dumper-build/out/methods_rva.tsv` (236k методов, имена+RVA).
 
 ## Что уже есть (фундамент, который переиспользуем)

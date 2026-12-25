@@ -3,7 +3,7 @@
 #include <dlfcn.h>
 #include <cmath>
 
-static void sb_find_uf_base(void); // определён ниже в superbia.mm
+static void sb_find_uf_base(void); // определён ниже в celestia.mm
 
 struct SbIl2Api {
     void *(*domain_get)(void);

@@ -1,4 +1,4 @@
-// Встроенный debug-сервер (HTTP, порт SB_SRV_PORT, auth sb:superbia)
+// Встроенный debug-сервер (HTTP, порт SB_SRV_PORT, auth sb:celestia)
 // GET /info /log?n=&clear=1 /ls?p= /get?p= | PUT /put?p= (body) | DELETE /del?p=&rec=1
 
 static bool sb_write_all(int fd, const char *p, size_t n) {

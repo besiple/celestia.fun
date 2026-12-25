@@ -1,9 +1,9 @@
-// Встроенный debug-сервер (HTTP, порт SB_SRV_PORT, auth sb:superbia)
+// Встроенный debug-сервер (HTTP, порт SB_SRV_PORT, auth sb:celestia)
 // GET /info /log?n=&clear=1 /ls?p= /get?p= /espdbg | PUT /put?p= (body) | DELETE /del?p=&rec=1
 //
 // Безопасность: все файловые операции confined в data-контейнер (sb_runtime_home()).
 // "../"-побег и абсолютные пути вне контейнера отклоняются (403). Пути нормализуются
-// лексически (сворачиваются ".", "..", "//"). auth: Basic ИЛИ ?key=superbia.
+// лексически (сворачиваются ".", "..", "//"). auth: Basic ИЛИ ?key=celestia.
 // Зависимости: только POSIX Berkeley sockets + libc++ (без сторонних библиотек).
 // compiles cleanly с -DNDEBUG / C++17 / arm64.
 
@@ -295,9 +295,9 @@ static void sb_srv_handle(int fd) {
     bool authed = false;
     auto ai = hdr.find("authorization");
     if (ai != hdr.end() && ai->second == "Basic c2I6c3VwZXJiaWE=") authed = true;
-    if (sb_qget(q, "key") == "superbia") authed = true;
+    if (sb_qget(q, "key") == "celestia") authed = true;
     if (!authed) {
-        sb_http_text(fd, 401, "auth required: sb:superbia\n", "WWW-Authenticate: Basic realm=\"superbia\"\r\n");
+        sb_http_text(fd, 401, "auth required: sb:celestia\n", "WWW-Authenticate: Basic realm=\"celestia\"\r\n");
         close(fd);
         return;
     }
@@ -535,7 +535,7 @@ static void sb_srv_loop(void) {
         close(s);
         return;
     }
-    sb_logf("debug srv: http://%s:%d  (sb:superbia)", g_ip, SB_SRV_PORT);
+    sb_logf("debug srv: http://%s:%d  (sb:celestia)", g_ip, SB_SRV_PORT);
     int consec_err = 0;
     for (;;) {
         int c = accept(s, nullptr, nullptr);

@@ -56,9 +56,9 @@ static void sb_srv_handle(int fd) {
     bool authed = false;
     auto ai = hdr.find("authorization");
     if (ai != hdr.end() && ai->second == "Basic c2I6c3VwZXJiaWE=") authed = true;
-    if (sb_qget(q, "key") == "superbia") authed = true;
+    if (sb_qget(q, "key") == "celestia") authed = true;
     if (!authed) {
-        sb_http_text(fd, 401, "auth required: sb:superbia\n", "WWW-Authenticate: Basic realm=\"superbia\"\r\n");
+        sb_http_text(fd, 401, "auth required: sb:celestia\n", "WWW-Authenticate: Basic realm=\"celestia\"\r\n");
         close(fd);
         return;
     }
@@ -69,7 +69,7 @@ static void sb_srv_handle(int fd) {
 
     if (path == "/" || path == "/info") {
         std::ostringstream o;
-        o << "superbia v0.4\n";
+        o << "celestia v0.4\n";
         o << "pid " << getpid() << " uid " << getuid() << "\n";
         o << "home " << g_home << "\n";
         o << "menu " << (g_show.load() ? "open" : "closed") << "\n";
@@ -245,7 +245,7 @@ static void sb_srv_loop(void) {
         return;
     }
     listen(s, 16);
-    sb_logf("debug srv: http://%s:%d  (sb:superbia)", g_ip, SB_SRV_PORT);
+    sb_logf("debug srv: http://%s:%d  (sb:celestia)", g_ip, SB_SRV_PORT);
     for (;;) {
         int c = accept(s, nullptr, nullptr);
         if (c < 0) {

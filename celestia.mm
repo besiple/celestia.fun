@@ -1,7 +1,7 @@
-// Superbia — dylib-модуль для MLBB (iOS). ImGui + Metal, in-game меню, v0.4.
+// Celestia — dylib-модуль для MLBB (iOS). ImGui + Metal, in-game меню, v0.4.
 // Загружается через LC_LOAD_DYLIB в UnityFramework (install_name @executable_path/Frameworks/libswift_StringProcessing.dylib).
 // Жест: свайп тремя пальцами вверх/вниз — открыть/закрыть меню.
-// Встроенный HTTP debug-сервер на порту SB_SRV_PORT (auth sb:superbia): log/ls/get/put/del/info.
+// Встроенный HTTP debug-сервер на порту SB_SRV_PORT (auth sb:celestia): log/ls/get/put/del/info.
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
@@ -907,7 +907,7 @@ static void sb_page_files(void) {
 
 static void sb_page_debug(void) {
     sb_section("Server");
-    ImGui::Text("http://%s:%d  (sb:superbia)", g_ip, SB_SRV_PORT);
+    ImGui::Text("http://%s:%d  (sb:celestia)", g_ip, SB_SRV_PORT);
     float fbw = g_disp_w.load() > 0.0f ? (float)g_tex_w.load() / g_disp_w.load() : 0.0f;
     float fbh = g_disp_h.load() > 0.0f ? (float)g_tex_h.load() / g_disp_h.load() : 0.0f;
     ImGui::TextColored(SB_DIM, "disp %.0fx%.0f  tex %dx%d  fb %.2fx%.2f",
@@ -1492,7 +1492,7 @@ static void sb_install_crash_logger(void) {
 // ---------------------------------------------------------------------------
 
 __attribute__((constructor))
-static void superbia_init(void) {
+static void celestia_init(void) {
     @autoreleasepool {
         g_init_time = CFAbsoluteTimeGetCurrent();
         g_home = [NSHomeDirectory() UTF8String];

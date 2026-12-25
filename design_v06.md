@@ -505,7 +505,7 @@ widgets; the custom components draw their own colors.)
 
 ## 9. Implementation checklist
 
-New helpers (all static, in the menu section of superbia.mm):
+New helpers (all static, in the menu section of celestia.mm):
 `sb_ease_out_quint`, `sb_ease_in_cubic`, `sb_ease_out_back`, `sb_draw_heart2`,
 `sb_orbit_star`, `sb_shimmer`, `sb_section`, `sb_toggle2` (+`SbSwState`), `sb_slider`,
 `sb_color`, `sb_section_head` (collapsible), nebula block inside `sb_draw_ui`.

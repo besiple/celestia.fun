@@ -21,15 +21,15 @@ static void sb_log(const char *fmt, ...) {
 }
 
 __attribute__((constructor))
-static void superbia_init(void) {
+static void celestia_init(void) {
     @autoreleasepool {
-        sb_log("=== SUPERBIA dylib LOADED pid=%d uid=%d ===", getpid(), getuid());
+        sb_log("=== CELESTIA dylib LOADED pid=%d uid=%d ===", getpid(), getuid());
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         sb_log("docs=%s", [docs UTF8String]);
         uint32_t n = _dyld_image_count();
         for (uint32_t i = 0; i < n; i++) {
             const char *name = _dyld_get_image_name(i);
-            if (name && (strstr(name, "legends") || strstr(name, "UnityFramework") || strstr(name, "superbia")))
+            if (name && (strstr(name, "legends") || strstr(name, "UnityFramework") || strstr(name, "celestia")))
                 sb_log("image[%u]=%s", i, name);
         }
     }
