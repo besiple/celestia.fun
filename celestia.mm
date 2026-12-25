@@ -429,8 +429,25 @@ static void sb_find_uf_base(void) {
 #define SB_RVA_GET_FOV      0x3bc3aa4ull
 #define SB_RVA_SET_FOV      0x3bc3aecull
 
+static void sb_refresh_view_bounds(void) {
+    UIWindow *w = sb_game_window();
+    if (!w) return;
+    UIView *v = w.rootViewController ? w.rootViewController.view : nil;
+    CGSize sz = v ? v.bounds.size : w.bounds.size;
+    if (sz.width < 32.0 || sz.height < 32.0) sz = w.bounds.size;
+    if (sz.width >= 32.0 && sz.height >= 32.0) {
+        g_view_w.store((float)sz.width);
+        g_view_h.store((float)sz.height);
+    }
+}
+
 static void sb_main_tick(void) {
     @autoreleasepool {
+        // Обновляем размер вьюхи в точках каждый тик (main queue), не только по тачу.
+        // Иначе до первого касания DisplaySize брался как tex/scale; при пониженном
+        // рендер-масштабе игры (1645x760 вместо 2532x1170) ImGui растягивался и меню
+        // открывалось "большим", а после тача (view=844x390) становилось нормальным.
+        sb_refresh_view_bounds();
         sb_find_uf_base();
         if (!g_uf_base) return;
         if (g_esp.load()) sb_esp_tick();
