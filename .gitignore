@@ -1,0 +1,10 @@
+# build artifacts / huge binaries — не храним в git
+UnityFramework.pre_dylib.bak
+*.bak
+obj/
+*.o
+*.dylib
+*.ipa
+*.app/
+Payload/
+.DS_Store
