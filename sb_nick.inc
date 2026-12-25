@@ -5,10 +5,7 @@
 //   string  il2cpp_string_new        @0x3ede674 (exported)
 // Меняет только то, что видим локально (лобби/меню/боевой HUD); на сервер и другим
 // игрокам не уходит. Поддерживает rich-text <color=#RRGGBB> (рендерит TextMeshPro).
-#include <fstream>
-#include <mach/mach.h>
-#include <sys/mman.h>
-#include <libkern/OSCacheControl.h>
+#include <sys/stat.h>
 
 static std::atomic<bool>     g_nick_on(false);
 static std::atomic<bool>     g_nick_hide(false);
@@ -33,42 +30,46 @@ static std::string           g_nick_orig_mu; // guarded copy for UI display
 static void sb_logf(const char *fmt, ...);
 
 // --- config persistence -----------------------------------------------------
+// ВАЖНО: std::ofstream на устройстве почему-то не создавал файл (файл не
+// появлялся в Library/Caches) -> используем stdio, как в sb_logf.
 static void sb_nick_save_locked(void) {
     std::string path = g_home + SB_NICK_CFG_REL;
-    std::ofstream f(path.c_str(), std::ios::trunc);
-    if (!f) return;
-    f << "on=" << (g_nick_on.load() ? 1 : 0) << "\n";
-    f << "hide=" << (g_nick_hide.load() ? 1 : 0) << "\n";
-    f << "color_on=" << (g_nick_color_on.load() ? 1 : 0) << "\n";
-    f << "rainbow=" << (g_nick_rainbow.load() ? 1 : 0) << "\n";
-    char hex[16];
-    snprintf(hex, sizeof(hex), "%06X", g_nick_rgb.load() & 0xFFFFFFu);
-    f << "rgb=" << hex << "\n";
-    f << "name=" << g_nick_text << "\n";
-    f << "orig=" << g_nick_orig_utf8 << "\n";
+    FILE *f = fopen(path.c_str(), "w");
+    if (!f) { sb_logf("nick: cfg save FAILED errno=%d path='%s'", errno, path.c_str()); return; }
+    fprintf(f, "on=%d\n", g_nick_on.load() ? 1 : 0);
+    fprintf(f, "hide=%d\n", g_nick_hide.load() ? 1 : 0);
+    fprintf(f, "color_on=%d\n", g_nick_color_on.load() ? 1 : 0);
+    fprintf(f, "rainbow=%d\n", g_nick_rainbow.load() ? 1 : 0);
+    fprintf(f, "rgb=%06X\n", g_nick_rgb.load() & 0xFFFFFFu);
+    fprintf(f, "name=%s\n", g_nick_text.c_str());
+    fprintf(f, "orig=%s\n", g_nick_orig_utf8.c_str());
+    fclose(f);
 }
 
 static void sb_nick_load(void) {
     std::lock_guard<std::mutex> lk(g_nick_mu);
-    std::ifstream f((g_home + SB_NICK_CFG_REL).c_str());
+    FILE *f = fopen((g_home + SB_NICK_CFG_REL).c_str(), "r");
     if (!f) return;
-    std::string line;
-    while (std::getline(f, line)) {
-        if (line.rfind("on=", 0) == 0) g_nick_on.store(line[3] == '1');
-        else if (line.rfind("hide=", 0) == 0) g_nick_hide.store(line[5] == '1');
-        else if (line.rfind("color_on=", 0) == 0) g_nick_color_on.store(line[9] == '1');
-        else if (line.rfind("rainbow=", 0) == 0) g_nick_rainbow.store(line[8] == '1');
-        else if (line.rfind("rgb=", 0) == 0) {
-            unsigned v = 0; sscanf(line.c_str() + 4, "%x", &v);
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        size_t n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        if (strncmp(line, "on=", 3) == 0) g_nick_on.store(line[3] == '1');
+        else if (strncmp(line, "hide=", 5) == 0) g_nick_hide.store(line[5] == '1');
+        else if (strncmp(line, "color_on=", 9) == 0) g_nick_color_on.store(line[9] == '1');
+        else if (strncmp(line, "rainbow=", 8) == 0) g_nick_rainbow.store(line[8] == '1');
+        else if (strncmp(line, "rgb=", 4) == 0) {
+            unsigned v = 0; sscanf(line + 4, "%x", &v);
             g_nick_rgb.store(v & 0xFFFFFFu);
-        } else if (line.rfind("name=", 0) == 0) {
-            std::string n = line.substr(5);
-            if (!n.empty()) g_nick_text = n;
-        } else if (line.rfind("orig=", 0) == 0) {
-            std::string o = line.substr(5);
+        } else if (strncmp(line, "name=", 5) == 0) {
+            std::string nm(line + 5);
+            if (!nm.empty()) g_nick_text = nm;
+        } else if (strncmp(line, "orig=", 5) == 0) {
+            std::string o(line + 5);
             if (!o.empty()) { g_nick_orig_utf8 = o; g_nick_orig_mu = o; g_nick_orig_valid.store(true); }
         }
     }
+    fclose(f);
     g_nick_dirty.store(true);
     sb_logf("nick: cfg loaded on=%d hide=%d color=%d rainbow=%d rgb=%06X name='%s'",
             g_nick_on.load() ? 1 : 0, g_nick_hide.load() ? 1 : 0, g_nick_color_on.load() ? 1 : 0,
@@ -135,83 +136,48 @@ static std::string sb_il2str_utf8(void *s) {
     return out;
 }
 
-// --- runtime code patch ------------------------------------------------------
+// --- static code patch (вшит в IPA скриптом sb_patch_nick.py) ----------------
 // Игра пишет реальный ник в SystemData.m_strRoleName (static_fields+0x980) из двух
 // мест напрямую (инлайн-стор, не через сеттер):
 //   on_Role_Init_SC      @0x12ea5d0 : str x20, [x8, #0x980]
 //   on_Role_SetName_SC   @0x12fb124 : str x20, [x8, #0x980]
 // Это происходит после нашего тика (логин) -> лобби/профиль успевают закешировать
-// оригинал. Патчим оба стора: заменяем на b <stub> (в нулевом кармане __text).
-// Stub: сохраняет реальный указатель в g_nick_real_ptr, а в поле пишет наш
-// g_nick_override_ptr (если он задан), иначе пробрасывает x20 как было.
-static std::atomic<void *> g_nick_override_ptr{nullptr};
-static std::atomic<void *> g_nick_real_ptr{nullptr};
+// оригинал. В v0.7.5 оба стора заменены СТАТИЧЕСКИ в UnityFramework на `b <stub>`
+// в нулевом кармане __text (0xcd3140 / 0xcd3180). Стаб читает/пишет два слота в
+// хвосте __DATA UnityFramework (zero-fill после __common):
+//   0x9c83f00 (real) — сохраняет реальный указатель x20
+//   0x9c83f08 (over) — указатель на нашу строку; если null, пропускает x20
+// Runtime-патч кода (vm_protect) не используется: на iPhone 13 / iOS 27 (TXM)
+// исполнение изменённой страницы __text убивает процесс SIGKILL без отчёта.
 static void *g_nick_last_real_ptr = nullptr;
 static bool g_nick_patch_tried = false;
 static bool g_nick_patch_ok = false;
 
-static int sb_mem_write_rx(uint64_t rva, const void *src, size_t len) {
-    uintptr_t addr = (uintptr_t)g_uf_base + (uintptr_t)rva;
-    long ps = sysconf(_SC_PAGESIZE);
-    if (ps <= 0) ps = 0x4000;
-    uintptr_t start = addr & ~((uintptr_t)ps - 1);
-    size_t span = (size_t)((addr + len) - start);
-    kern_return_t kr = vm_protect(mach_task_self(), (vm_address_t)start, span, FALSE,
-                                  VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-    int mr = 0;
-    if (kr != KERN_SUCCESS) {
-        mr = mprotect((void *)start, span, PROT_READ | PROT_WRITE | PROT_EXEC);
-        if (mr != 0) {
-            sb_logf("nick: patch mem failed rva=%llx kr=%d errno=%d", (unsigned long long)rva, (int)kr, errno);
-            return -1;
-        }
-    }
-    memcpy((void *)addr, src, len);
-    sys_icache_invalidate((void *)addr, len);
-    vm_protect(mach_task_self(), (vm_address_t)start, span, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
-    return 0;
+#define SB_NICK_S1_RVA        0x12ea5d0ull
+#define SB_NICK_S2_RVA        0x12fb124ull
+#define SB_NICK_C1_RVA        0xcd3140ull
+#define SB_NICK_C2_RVA        0xcd3180ull
+#define SB_NICK_SLOT_REAL_RVA 0x9c83f00ull
+#define SB_NICK_SLOT_OVER_RVA 0x9c83f08ull
+
+static int sb_nick_b_target(uint32_t w, uint64_t pc, uint64_t *out) {
+    if ((w & 0xFC000000u) != 0x14000000u) return 0;
+    int64_t imm = (int64_t)(w << 6) >> 6; // sign-extend imm26
+    *out = (uint64_t)((int64_t)pc + (imm << 2));
+    return 1;
 }
 
-static int sb_nick_emit_stub(uint64_t cave, uint64_t site, uint64_t back, uint64_t real_addr, uint64_t over_addr) {
-    struct __attribute__((packed)) Stub {
-        uint32_t w[9];
-        uint32_t pad;
-        uint64_t real;
-        uint64_t over;
-    } st;
-    memset(&st, 0, sizeof(st));
-    st.w[0] = 0x58000149u; // ldr x9, [pc, #0x28]   (&g_nick_real_ptr)
-    st.w[1] = 0xF9000134u; // str x20, [x9]         (save real Il2CppString*)
-    st.w[2] = 0x58000149u; // ldr x9, [pc, #0x28]   (&g_nick_override_ptr)
-    st.w[3] = 0xF9400129u; // ldr x9, [x9]
-    st.w[4] = 0xB4000049u; // cbz x9, +8 (mov x9,x20)
-    st.w[5] = 0x14000002u; // b +8 (str x9,[x8,#0x980])
-    st.w[6] = 0xAA1403E9u; // mov x9, x20
-    st.w[7] = 0xF904C109u; // str x9, [x8, #0x980]
-    int64_t d = (int64_t)back - (int64_t)(cave + 0x20);
-    st.w[8] = 0x14000000u | ((uint32_t)((d >> 2)) & 0x03FFFFFFu); // b back
-    st.real = real_addr;
-    st.over = over_addr;
-    int rc = sb_mem_write_rx(cave, &st, sizeof(st));
-    if (rc != 0) return rc;
-    int64_t ds = (int64_t)cave - (int64_t)site;
-    uint32_t bw = 0x14000000u | ((uint32_t)((ds >> 2)) & 0x03FFFFFFu); // b cave
-    return sb_mem_write_rx(site, &bw, sizeof(bw));
-}
-
-static void sb_nick_install_patch(void) {
-    if (g_nick_patch_tried) return;
+static void sb_nick_detect_patch(void) {
+    if (g_nick_patch_tried || !g_uf_base) return;
     g_nick_patch_tried = true;
-    if (!g_uf_base) return;
-    // небольшие клетки-пустыри в __text (нули в файле)
-    const uint64_t C1 = 0xcd3140ull, C2 = 0xcd3180ull;
-    const uint64_t S1 = 0x12ea5d0ull, S2 = 0x12fb124ull;
-    uint64_t ra = (uint64_t)(uintptr_t)&g_nick_real_ptr;
-    uint64_t oa = (uint64_t)(uintptr_t)&g_nick_override_ptr;
-    int r1 = sb_nick_emit_stub(C1, S1, S1 + 4, ra, oa);
-    int r2 = (r1 == 0) ? sb_nick_emit_stub(C2, S2, S2 + 4, ra, oa) : -99;
-    g_nick_patch_ok = (r1 == 0 && r2 == 0);
-    sb_logf("nick: store-redirect patch %s (r1=%d r2=%d)", g_nick_patch_ok ? "OK" : "FAILED", r1, r2);
+    uint64_t t1 = 0, t2 = 0;
+    uint32_t w1 = *(volatile uint32_t *)((char *)g_uf_base + SB_NICK_S1_RVA);
+    uint32_t w2 = *(volatile uint32_t *)((char *)g_uf_base + SB_NICK_S2_RVA);
+    bool ok1 = sb_nick_b_target(w1, SB_NICK_S1_RVA, &t1) && t1 == SB_NICK_C1_RVA;
+    bool ok2 = sb_nick_b_target(w2, SB_NICK_S2_RVA, &t2) && t2 == SB_NICK_C2_RVA;
+    g_nick_patch_ok = ok1 && ok2;
+    sb_logf("nick: static store-redirect %s (s1=%08x s2=%08x)",
+            g_nick_patch_ok ? "PRESENT" : "ABSENT", w1, w2);
 }
 
 // --- il2cpp apply tick (main queue, 30Hz) -----------------------------------
@@ -221,12 +187,15 @@ static double g_nick_last_log = 0.0;
 
 static void sb_nick_tick(void) {
     if (!g_uf_base) return;
+    sb_nick_detect_patch();
+    void * volatile *slot_real = (void * volatile *)((char *)g_uf_base + SB_NICK_SLOT_REAL_RVA);
+    void * volatile *slot_over = (void * volatile *)((char *)g_uf_base + SB_NICK_SLOT_OVER_RVA);
     bool on = g_nick_on.load();
     if (!on && g_nick_applied_ptr == nullptr) {
+        if (g_nick_patch_ok && *slot_over) *slot_over = nullptr;
         if (g_nick_status.load() != 0) g_nick_status.store(0);
         return;
     }
-    if (on && !g_nick_patch_tried) sb_nick_install_patch();
 
     if (!sb_il2_load() || !g_il2.domain_get) { g_nick_status.store(1); return; }
     if (!g_il2.domain_get()) { g_nick_status.store(1); return; }
@@ -239,9 +208,9 @@ static void sb_nick_tick(void) {
     void *sf = klass ? *(void **)((char *)klass + 0xa8) : nullptr;
 
     if (!on) {
-        g_nick_override_ptr.store(nullptr);
+        if (g_nick_patch_ok) *slot_over = nullptr;
         if (g_nick_applied_ptr && sf) {
-            void *real = g_nick_real_ptr.load();
+            void *real = (g_nick_patch_ok && *slot_real) ? *slot_real : nullptr;
             if (real) {
                 setter(real);
             } else {
@@ -261,7 +230,7 @@ static void sb_nick_tick(void) {
 
     // Ловим реальный ник: либо из stub (последний указатель, что игра пыталась записать),
     // либо из текущего поля, если там не наша строка.
-    void *cand = g_nick_real_ptr.load();
+    void *cand = (g_nick_patch_ok && *slot_real) ? *slot_real : nullptr;
     if (!cand || cand == g_nick_last_real_ptr) {
         void *cur0 = *(void **)((char *)sf + 0x980);
         if (cur0 && cur0 != g_nick_applied_ptr) cand = cur0;
@@ -297,8 +266,8 @@ static void sb_nick_tick(void) {
 
     void *cur = *(void **)((char *)sf + 0x980);
     if (g_nick_applied_ptr && desired == g_nick_applied_str) {
-        if (g_nick_patch_ok && g_nick_override_ptr.load() != g_nick_applied_ptr)
-            g_nick_override_ptr.store(g_nick_applied_ptr);
+        if (g_nick_patch_ok && *slot_over != g_nick_applied_ptr)
+            *slot_over = g_nick_applied_ptr;
         if (cur != g_nick_applied_ptr) setter(g_nick_applied_ptr);
         g_nick_status.store(2);
         return;
@@ -307,7 +276,7 @@ static void sb_nick_tick(void) {
     if (!s) { g_nick_status.store(3); return; }
     g_nick_applied_ptr = s;
     g_nick_applied_str = desired;
-    if (g_nick_patch_ok) g_nick_override_ptr.store(s);
+    if (g_nick_patch_ok) *slot_over = s;
     setter(s);
     g_nick_status.store(2);
     double now = CFAbsoluteTimeGetCurrent();
